@@ -25,15 +25,19 @@ async function registerUser(password = 'tajnehaslo1') {
 }
 
 // Kształt jak z JSONEncoder (.iso8601) w aplikacji – UUID wielkimi literami.
+const pay = (overrides: Record<string, unknown> = {}) => ({
+  startDate: '2026-10-22T22:00:00.000Z',
+  price: 22.99,
+  period: 'month',
+  ...overrides,
+});
 const sub = (overrides: Record<string, unknown> = {}) => ({
   id: randomUUID().toUpperCase(),
   name: 'Netflix',
-  price: 22.99,
-  period: 'month',
-  firstPayment: '2026-10-22T22:00:00.000Z',
   category: 'entertainment',
   symbol: 'play.rectangle.fill',
   colorHex: 0xe50914,
+  payments: [pay()],
   ...overrides,
 });
 
@@ -189,7 +193,7 @@ describe('subskrypcje', () => {
 
   it('PUT zastępuje listę i zachowuje kolejność oraz pola', async () => {
     const { token } = await registerUser();
-    const first = [sub({ name: 'A' }), sub({ name: 'B', period: 'year', price: 120 }), sub({ name: 'C' })];
+    const first = [sub({ name: 'A' }), sub({ name: 'B', payments: [pay({ period: 'year', price: 120 })] }), sub({ name: 'C' })];
     const put = await request(server).put('/subscriptions').set(auth(token)).send(first);
     expect(put.status).toBe(200);
     expect(put.body).toEqual(first);
@@ -205,33 +209,46 @@ describe('subskrypcje', () => {
     const res = await request(server)
       .put('/subscriptions')
       .set(auth(token))
-      .send([sub({ firstPayment: '2026-10-23T00:00:00+02:00' })]);
+      .send([sub({ payments: [pay({ startDate: '2026-10-23T00:00:00+02:00' })] })]);
     expect(res.status).toBe(200);
-    expect(res.body[0].firstPayment).toBe('2026-10-22T22:00:00.000Z');
+    expect(res.body[0].payments[0].startDate).toBe('2026-10-22T22:00:00.000Z');
   });
 
   it('cena może wynosić najwyżej 10 000', async () => {
     const { token } = await registerUser();
-    const put = (price: number) => request(server).put('/subscriptions').set(auth(token)).send([sub({ price })]);
+    const put = (price: number) => request(server).put('/subscriptions').set(auth(token)).send([sub({ payments: [pay({ price })] })]);
     expect((await put(10_000)).status).toBe(200);
     const tooHigh = await put(10_000.01);
     expect(tooHigh.status).toBe(400);
-    expect(tooHigh.body).toEqual({ error: 'Cena subskrypcji może wynosić najwyżej 10 000.', field: '0.price' });
+    expect(tooHigh.body).toEqual({ error: 'Cena subskrypcji może wynosić najwyżej 10 000.', field: '0.payments.0.price' });
   });
 
-  it('data dezaktywacji jest zapisywana, a dla aktywnych pomijana', async () => {
+  it('historia płatności jest zapisywana w kolejności, a trwający okres nie ma endDate', async () => {
     const { token } = await registerUser();
-    const active = sub({ name: 'Aktywna' });
-    const inactive = sub({ name: 'Nieaktywna', deactivatedAt: '2026-11-25T18:30:00Z' });
-    const expected = [active, { ...inactive, deactivatedAt: '2026-11-25T18:30:00.000Z' }];
-    const put = await request(server)
-      .put('/subscriptions')
-      .set(auth(token))
-      .send([{ ...active, deactivatedAt: null }, inactive]);
+    // Podwyżka, dezaktywacja i ponowna aktywacja z innym okresem.
+    const history = sub({
+      name: 'Z historią',
+      payments: [
+        pay({ startDate: '2026-01-10T09:00:00.000Z', endDate: '2026-04-10T09:00:00.000Z', price: 20 }),
+        pay({ startDate: '2026-04-10T09:00:00.000Z', endDate: '2026-06-02T18:30:00.000Z', price: 25 }),
+        pay({ startDate: '2026-09-01T09:00:00.000Z', endDate: null, price: 250, period: 'year' }),
+      ],
+    });
+    const inactive = sub({ name: 'Nieaktywna', payments: [pay({ endDate: '2026-11-25T18:30:00Z' })] });
+    const expected = [
+      { ...history, payments: [history.payments[0], history.payments[1], pay({ startDate: '2026-09-01T09:00:00.000Z', price: 250, period: 'year' })] },
+      { ...inactive, payments: [pay({ endDate: '2026-11-25T18:30:00.000Z' })] },
+    ];
+    const put = await request(server).put('/subscriptions').set(auth(token)).send([history, inactive]);
     expect(put.status).toBe(200);
     expect(put.body).toEqual(expected);
-    expect(put.body[0]).not.toHaveProperty('deactivatedAt');
+    expect(put.body[0].payments[2]).not.toHaveProperty('endDate');
     expect((await request(server).get('/subscriptions').set(auth(token))).body).toEqual(expected);
+    expect(await t.app.get(PrismaService).payment.count({ where: { subscriptionId: history.id } })).toBe(3);
+
+    // Usunięcie subskrypcji z listy usuwa też jej historię.
+    await request(server).put('/subscriptions').set(auth(token)).send([inactive]);
+    expect(await t.app.get(PrismaService).payment.count({ where: { subscriptionId: history.id } })).toBe(0);
   });
 
   it('użytkownicy nie widzą swoich subskrypcji nawzajem', async () => {
@@ -253,12 +270,17 @@ describe('subskrypcje', () => {
 
     const dup = sub();
     const cases: [unknown, string | undefined][] = [
-      [[sub({ period: 'week' })], '0.period'],
-      [[sub(), sub({ price: -1 })], '1.price'],
-      [[sub({ price: 10_000.01 })], '0.price'],
-      [[sub({ firstPayment: 'wczoraj' })], '0.firstPayment'],
-      [[sub({ deactivatedAt: 'wczoraj' })], '0.deactivatedAt'],
-      [[sub({ deactivatedAt: '' })], '0.deactivatedAt'],
+      [[sub({ payments: [pay({ period: 'week' })] })], '0.payments.0.period'],
+      [[sub(), sub({ payments: [pay({ price: -1 })] })], '1.payments.0.price'],
+      [[sub({ payments: [pay({ price: 10_000.01 })] })], '0.payments.0.price'],
+      [[sub({ payments: [pay({ startDate: 'wczoraj' })] })], '0.payments.0.startDate'],
+      [[sub({ payments: [pay({ endDate: 'wczoraj' })] })], '0.payments.0.endDate'],
+      [[sub({ payments: [pay({ endDate: '' })] })], '0.payments.0.endDate'],
+      [[sub({ payments: [] })], '0.payments'],
+      [[sub({ payments: undefined })], '0.payments'],
+      [[sub({ payments: [pay(), pay()] })], '0.payments.0.endDate'],
+      [[sub({ payments: [pay({ endDate: '2026-10-01T00:00:00.000Z' })] })], '0.payments.0.endDate'],
+      [[sub({ payments: [pay({ endDate: '2026-12-01T00:00:00.000Z' }), pay({ startDate: '2026-11-01T00:00:00.000Z' })] })], '0.payments.1.startDate'],
       [[sub({ id: 'abc' })], '0.id'],
       [[sub({ colorHex: 0x1000000 })], '0.colorHex'],
       [[sub({ name: '   ' })], '0.name'],
@@ -298,8 +320,9 @@ describe('system', () => {
       ['/auth/change-password', '/auth/login', '/auth/register', '/health', '/me', '/subscriptions'].sort(),
     );
     expect(res.body.components.schemas.SubscriptionDto.required).toEqual(
-      expect.arrayContaining(['id', 'name', 'price', 'period', 'firstPayment', 'category', 'symbol', 'colorHex']),
+      expect.arrayContaining(['id', 'name', 'category', 'symbol', 'colorHex', 'payments']),
     );
+    expect(res.body.components.schemas.PaymentDto.required).toEqual(expect.arrayContaining(['startDate', 'price', 'period']));
     expect((await request(server).get('/docs')).status).toBe(200);
   });
 });
@@ -323,8 +346,18 @@ describe('seeder', () => {
     const put = await request(server).put('/subscriptions').set(auth(login.body.token)).send(list);
     expect(put.body).toEqual(list);
 
-    const inactive = list.filter((s: { deactivatedAt?: string }) => s.deactivatedAt);
+    type Item = { name: string; payments: { startDate: string; endDate?: string }[] };
+    const inactive = list.filter((s: Item) => s.payments.at(-1)?.endDate);
     expect(inactive.length).toBeGreaterThan(0);
-    for (const s of inactive) expect(Date.parse(s.deactivatedAt)).toBeLessThan(now.getTime());
+    // Wszystkie zakończone okresy są w przeszłości.
+    for (const s of list as Item[]) {
+      for (const p of s.payments) if (p.endDate) expect(Date.parse(p.endDate)).toBeLessThan(now.getTime());
+    }
+    // W historii są zmiany cen i ponowna aktywacja (przerwa między okresami).
+    expect(list.filter((s: Item) => s.payments.length > 1).length).toBeGreaterThan(2);
+    const hbo = (list as Item[]).find((s) => s.name === 'HBO Max')!;
+    const [before, after] = hbo.payments;
+    expect(Date.parse(after!.startDate)).toBeGreaterThan(Date.parse(before!.endDate!));
+    expect(after!.endDate).toBeUndefined();
   });
 });

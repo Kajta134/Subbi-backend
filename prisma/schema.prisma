@@ -28,25 +28,44 @@ model User {
 }
 
 /// Kształt zgodny z modelem `Subscription` w aplikacji iOS.
+/// Cena i okres zmieniają się w czasie, więc są w historii `payments`.
 model Subscription {
-  userId        String    @map("user_id")
+  userId   String    @map("user_id")
   /// UUID nadawany przez aplikację.
-  id            String
+  id       String
   /// Kolejność na liście w aplikacji.
-  position      Int
-  name          String
-  price         Float
-  /// "month" | "year"
-  period        String
-  firstPayment  DateTime  @map("first_payment")
-  /// Moment dezaktywacji (null = aktywna). Od niego nie ma już płatności.
-  deactivatedAt DateTime? @map("deactivated_at")
+  position Int
+  name     String
   /// "entertainment" | "tools" | "other"
-  category      String
-  symbol        String
-  colorHex      Int       @map("color_hex")
-  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category String
+  symbol   String
+  colorHex Int       @map("color_hex")
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payments Payment[]
 
   @@id([userId, id])
   @@map("subscriptions")
+}
+
+/// Historia rozliczeń subskrypcji: od `startDate` płatności `price` co `period`
+/// (`startDate`, `startDate` + okres, …) aż do `endDate`.
+/// Zmiana ceny lub okresu zamyka bieżący wpis i otwiera nowy od najbliższej płatności,
+/// dezaktywacja ustawia `endDate`, ponowna aktywacja dodaje nowy wpis.
+model Payment {
+  id             Int          @id @default(autoincrement())
+  userId         String       @map("user_id")
+  subscriptionId String       @map("subscription_id")
+  /// Kolejność w historii (0 = najstarszy wpis).
+  position       Int
+  /// Pierwsza płatność w tym okresie.
+  startDate      DateTime     @map("start_date")
+  /// Koniec okresu (bez płatności w tej chwili i później); null = trwa – tylko w ostatnim wpisie.
+  endDate        DateTime?    @map("end_date")
+  price          Float
+  /// "month" | "year"
+  period         String
+  subscription   Subscription @relation(fields: [userId, subscriptionId], references: [userId, id], onDelete: Cascade)
+
+  @@unique([userId, subscriptionId, position])
+  @@map("payments")
 }

@@ -68,20 +68,23 @@ Endpointy oznaczone 🔒 wymagają nagłówka `Authorization: Bearer <token>`.
 {
   "id": "3F2B8C1E-7A4D-4E9B-9C2F-1D5E6A7B8C9D",
   "name": "Netflix",
-  "price": 22.99,
-  "period": "month",
-  "firstPayment": "2026-10-22T22:00:00.000Z",
   "category": "entertainment",
   "symbol": "play.rectangle.fill",
-  "colorHex": 15010068
+  "colorHex": 15010068,
+  "payments": [
+    { "startDate": "2026-01-22T18:00:00.000Z", "endDate": "2026-10-22T18:00:00.000Z", "price": 43, "period": "month" },
+    { "startDate": "2026-10-22T18:00:00.000Z", "price": 49, "period": "month" }
+  ]
 }
 ```
 
-- `period`: `month` | `year`
-- `deactivatedAt` (opcjonalne): moment dezaktywacji. Aktywne subskrypcje nie mają tego pola.
 - `category`: `entertainment` | `tools` | `other`
-- `price`: od 0 do 10 000
 - `colorHex`: kolor `0xRRGGBB`
+- `payments`: historia rozliczeń (tabela `payments`), od najstarszego wpisu, co najmniej jeden. Każdy wpis oznacza płatności `price` co `period` w dniach `startDate`, `startDate` + okres, … przed `endDate`.
+  - Zmiana ceny lub okresu w aplikacji zamyka bieżący wpis na najbliższej płatności i otwiera od niej nowy, więc wcześniejsze płatności zachowują starą cenę.
+  - Dezaktywacja ustawia `endDate` ostatniego wpisu. Ponowna aktywacja dodaje nowy wpis od wybranej daty.
+  - `endDate` może pominąć tylko ostatni wpis (subskrypcja aktywna). Wpisy nie mogą na siebie nachodzić, a `endDate` nie może być przed `startDate` (równe = okres bez płatności).
+  - `period`: `month` | `year`. `price`: od 0 do 10 000.
 - Daty w ISO 8601. Serwer zwraca je w UTC z milisekundami.
 
 Tokeny JWT są ważne 30 dni. Synchronizacja działa na zasadzie „ostatni zapis wygrywa”: aplikacja wysyła całą listę po każdej zmianie.

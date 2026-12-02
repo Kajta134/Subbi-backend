@@ -37,5 +37,6 @@ Requires Node ≥ 24.
   - Controllers read the user with `@CurrentUser()`.
   - The guard is used from several modules, so each such module must import `UsersModule`.
 - **Subscription sync** replaces the whole list (`PUT /subscriptions`) inside a single Prisma `$transaction`, with a `position` column to keep the order.
-  - The body is a JSON array. The global `ValidationPipe` skips arrays, so the controller takes `@Body() body: unknown` and validates it with `validateArray()`, which reports error fields as `"2.price"`.
+  - The body is a JSON array. The global `ValidationPipe` skips arrays, so the controller takes `@Body() body: unknown` and validates it with `validateArray()`, which reports error fields as `"2.payments.0.price"`.
+  - Price and period live in the **`payments`** table: the subscription's billing history, ordered by `position`. Each row means payments of `price` every `period` from `startDate` up to `endDate`; only the last row may have no `endDate` (active). A price change closes the current row and opens a new one, deactivation sets `endDate`, and reactivation appends a row. The client builds the history and the server stores it. `validateHistory()` checks order, overlap and open rows that the decorators can't express. Both tables are rewritten in the same transaction.
   - The DTO shape must match the Swift `Subscription` Codable model in `../subbi2/subbi/Models/Models.swift`. Change both sides together.

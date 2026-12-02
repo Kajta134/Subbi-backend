@@ -36,11 +36,11 @@ export class SubscriptionsController {
   @Put()
   @ApiOperation({
     summary: 'Zastąpienie całej listy subskrypcji',
-    description: `Aplikacja wysyła pełną listę po każdej zmianie („ostatni zapis wygrywa”). Maksymalnie ${MAX_SUBSCRIPTIONS} pozycji.`,
+    description: `Aplikacja wysyła pełną listę razem z historią płatności po każdej zmianie („ostatni zapis wygrywa”). Maksymalnie ${MAX_SUBSCRIPTIONS} pozycji.`,
   })
   @ApiBody({ type: [SubscriptionDto] })
   @ApiOkResponse({ type: [SubscriptionDto] })
-  @ApiBadRequestResponse({ type: ErrorDto, description: 'Błąd walidacji; `field` ma postać np. `2.price`' })
+  @ApiBadRequestResponse({ type: ErrorDto, description: 'Błąd walidacji; `field` ma postać np. `2.name` albo `2.payments.0.price`' })
   replace(@CurrentUser() user: User, @Body() body: unknown): Promise<SubscriptionDto[]> {
     return this.subscriptions.replace(user.id, validateArray(SubscriptionDto, body, MAX_SUBSCRIPTIONS));
   }
